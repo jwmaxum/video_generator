@@ -59,6 +59,11 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
     }
   }, [project.actualAudioDurationSeconds]);
 
+  useEffect(() => {
+    setCurrentTime(0);
+    setIsPlaying(false);
+  }, [project.audioUrl]);
+
   // 타임코드 포맷 유틸
   const formatTime = (s: number) => {
     const m = Math.floor(s / 60);
@@ -173,7 +178,7 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
       });
 
       const data = await res.json();
-      if (res.ok && data.audioUrl) {
+      if (res.ok && data.isAiGenerated && data.audioUrl) {
         onUpdateProject({
           audioUrl: data.audioUrl,
           audioFileName: data.audioFileName || 'narration.wav',
@@ -183,18 +188,15 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
           totalScenes: data.totalScenes || project.scenes.length,
         });
         setAudioDuration(data.durationSeconds);
-        if (data.warning) setStatusMessage(data.warning);
-        setIsSynthesizing(false);
-        return;
-      } else if (data.error) {
-        setStatusMessage(data.error);
+        setStatusMessage('Gemini 음성을 생성했습니다. 재생 버튼을 눌러 들어보세요.');
+      } else {
+        setStatusMessage(data.error || 'Gemini 음성을 생성하지 못했습니다.');
       }
-    } catch (err: any) {
-      console.warn('TTS API Error:', err);
-      setStatusMessage('TTS 생성 연결 오류로 기본 계산표가 적용되었습니다.');
+    } catch {
+      setStatusMessage('로컬 TTS 서버에 연결하지 못했습니다.');
+    } finally {
+      setIsSynthesizing(false);
     }
-
-    setIsSynthesizing(false);
   };
 
   // 외부 / 무료 TTS 오디오 업로드 핸들러
@@ -262,14 +264,19 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
   };
 
   // 오디오 재생 토글
-  const togglePlayAudio = () => {
-    if (!audioRef.current) return;
-    if (isPlaying) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    } else {
-      audioRef.current.play();
-      setIsPlaying(true);
+  const togglePlayAudio = async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!audio.paused) {
+      audio.pause();
+      return;
+    }
+    try {
+      await audio.play();
+    } catch {
+      if (audioRef.current === audio && audio.paused) {
+        setStatusMessage('오디오를 재생하지 못했습니다. 음성을 다시 생성하거나 파일을 다시 업로드해주세요.');
+      }
     }
   };
 
@@ -321,7 +328,7 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
         </div>
 
         {statusMessage && (
-          <div className="mt-4 p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center gap-2 text-xs text-indigo-800">
+          <div role="status" className="mt-4 p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center gap-2 text-xs text-indigo-800">
             <AlertCircle className="w-4 h-4 text-indigo-600 shrink-0" />
             <span>{statusMessage}</span>
           </div>
@@ -334,7 +341,8 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
           <div className="flex items-center gap-3">
             <button
               onClick={togglePlayAudio}
-              className="w-10 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shadow-md shadow-indigo-600/20 active:scale-95 transition-all shrink-0"
+              disabled={!project.audioUrl}
+              className="w-10 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shadow-md shadow-indigo-600/20 active:scale-95 transition-all shrink-0 disabled:opacity-50"
               title={isPlaying ? '일시정지' : '재생'}
             >
               {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
@@ -345,7 +353,7 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
                   {project.audioFileName || '00_narration.wav'}
                 </h3>
                 <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium">
-                  {project.ttsInputMode === 'gemini-tts' ? 'Gemini 3.8 Flash TTS' : '외부 오디오 파일'}
+                  {project.audioUrl ? '저장된 오디오' : '오디오 대기 중'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5 font-medium">
@@ -395,12 +403,16 @@ export function Step3TTS({ project, onUpdateProject, onNextStep }: Step3TTSProps
           {/* Hidden native audio element */}
           {project.audioUrl && (
             <audio
+              key={project.audioUrl}
               ref={audioRef}
               src={project.audioUrl}
               onTimeUpdate={() => {
                 if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
               }}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
               onEnded={() => setIsPlaying(false)}
+              onError={() => setStatusMessage('저장된 오디오를 불러오지 못했습니다.')}
               className="hidden"
             />
           )}

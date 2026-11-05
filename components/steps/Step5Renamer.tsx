@@ -31,13 +31,21 @@ interface VideoFileItem {
   isRealFile?: boolean;
 }
 
+interface RenameResult {
+  renamedCount: number;
+  narrationFileName: string | null;
+  markdownFileName: string | null;
+  warnings: string[];
+}
+
 export function Step5Renamer({ project }: Step5RenamerProps) {
   const [folderPath, setFolderPath] = useState('C:\\Users\\Microsoft\\Downloads\\Google_Flow_Exports');
   const [isScanning, setIsScanning] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [isCreatingSample, setIsCreatingSample] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [renameSuccess, setRenameSuccess] = useState(false);
+  const [renameResult, setRenameResult] = useState<RenameResult | null>(null);
+  const renameSuccess = renameResult?.warnings.length === 0;
   const [isRealScan, setIsRealScan] = useState(false);
 
   // 시뮬레이션 및 로드된 파일 리스트
@@ -55,7 +63,7 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
   // 로컬 폴더 스캔
   const handleScanFolder = async () => {
     setIsScanning(true);
-    setRenameSuccess(false);
+    setRenameResult(null);
     setStatusMessage(null);
 
     try {
@@ -87,6 +95,7 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
   // 테스트용 샘플 폴더 및 더미 비디오 파일 생성
   const handleCreateSampleFolder = async () => {
     setIsCreatingSample(true);
+    setRenameResult(null);
     setStatusMessage(null);
 
     try {
@@ -121,7 +130,7 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
   // 일괄 리네이밍 및 음성/MD 동기화 실행
   const handleExecuteRenaming = async () => {
     setIsRenaming(true);
-    setRenameSuccess(false);
+    setRenameResult(null);
     setStatusMessage(null);
 
     try {
@@ -142,11 +151,11 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
       });
 
       const data = await res.json();
-      if (res.ok) {
+      if (res.ok && data.success) {
         if (data.files) {
           setFiles(data.files);
         }
-        setRenameSuccess(true);
+        if (data.isReal) setRenameResult(data);
         setStatusMessage(data.message || '일괄 리네이밍 및 파일 동기화가 성공적으로 완료되었습니다.');
       } else {
         setStatusMessage(data.error || '리네이밍 실패');
@@ -173,10 +182,11 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
     const renumbered = newFiles.map((f, i) => {
       const sc = project.scenes[i];
       const cleanLabel = (sc?.metricLabel || sc?.stage || 'clip').replace(/[^a-zA-Z0-9가-힣_]/g, '');
+      const extension = f.originalName.slice(f.originalName.lastIndexOf('.'));
       return {
         ...f,
         sceneNumber: i + 1,
-        newName: `${String(i + 1).padStart(2, '0')}_Scene${String(i + 1).padStart(2, '0')}_${cleanLabel || 'video'}.mp4`,
+        newName: `${String(i + 1).padStart(2, '0')}_Scene${String(i + 1).padStart(2, '0')}_${cleanLabel || 'video'}${extension}`,
       };
     });
 
@@ -199,7 +209,7 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
               01_, 02_ 클립 일괄 넘버링 & 편집기 조립
             </h2>
             <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
-              Google Flow에서 다운로드한 무작위 이름의 `.mp4` 클립들을 대본 순서대로 정렬하여 두 자리 접두사를 붙여 실제 디스크 파일명을 리네이밍합니다. <code>00_narration.wav</code>와 <code>생성할_Video.md</code>도 한 폴더에 자동 동기화되어 CapCut / Vrew에 바로 드래그앤드롭할 수 있습니다.
+              클립을 대본 순서대로 정리하고 나레이션과 프로젝트 문서를 같은 폴더에 저장합니다. 이름이 겹치면 파일 이름 뒤에 <code>_2</code>, <code>_3</code>처럼 번호를 붙입니다.
             </p>
           </div>
 
@@ -217,12 +227,12 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
         </div>
 
         {statusMessage && (
-          <div className={`mt-4 p-3 rounded-xl border flex items-center gap-2 text-xs ${
-            isRealScan || renameSuccess
+          <div role="status" className={`mt-4 p-3 rounded-xl border flex items-center gap-2 text-xs ${
+            renameSuccess
               ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
               : 'bg-indigo-50 border-indigo-200 text-indigo-800'
           }`}>
-            {isRealScan || renameSuccess ? (
+            {renameSuccess ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             ) : (
               <AlertCircle className="w-4 h-4 text-indigo-600 shrink-0" />
@@ -272,26 +282,27 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
           </button>
         </div>
 
-        {renameSuccess && (
-          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2 text-xs text-emerald-900 shadow-xs">
-            <div className="flex items-center gap-2 font-bold">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              <span>{files.length}개 비디오 클립이 대본 순서대로 안전하게 리네이밍되었습니다!</span>
-            </div>
+        {renameResult && (
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs text-slate-800">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-[11px] text-emerald-800">
               <div className="flex items-center gap-1.5 bg-white/80 p-2 rounded-lg border border-emerald-200">
                 <FileCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>01_, 02_ 클립 넘버링 완료</span>
+                <span>클립 {renameResult.renamedCount}개 이름 변경</span>
               </div>
               <div className="flex items-center gap-1.5 bg-white/80 p-2 rounded-lg border border-emerald-200">
                 <Music className="w-3.5 h-3.5 text-indigo-600" />
-                <span>00_narration.wav 동기화 완료</span>
+                <span className="break-all">{renameResult.narrationFileName || '나레이션 복사 없음'}</span>
               </div>
               <div className="flex items-center gap-1.5 bg-white/80 p-2 rounded-lg border border-emerald-200">
                 <FileText className="w-3.5 h-3.5 text-amber-600" />
-                <span>[프로젝트]_Video.md 생성 완료</span>
+                <span className="break-all">{renameResult.markdownFileName || '문서 저장 없음'}</span>
               </div>
             </div>
+            {renameResult.warnings.length > 0 && (
+              <ul className="list-disc space-y-1 pl-5 text-amber-800">
+                {renameResult.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+              </ul>
+            )}
           </div>
         )}
       </div>
@@ -393,7 +404,7 @@ export function Step5Renamer({ project }: Step5RenamerProps) {
 
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
             <span className="text-[10px] font-bold text-indigo-700 font-mono">STEP 2</span>
-            <h4 className="text-xs font-bold text-slate-900">00_narration.wav 배치</h4>
+            <h4 className="text-xs font-bold text-slate-900">나레이션 배치</h4>
             <p className="text-[11px] text-slate-600 leading-relaxed">
               오디오 트랙 맨 앞에 나레이션 음성을 배치하면 영상 씬 타임코드와 정확하게 동기화됩니다.
             </p>

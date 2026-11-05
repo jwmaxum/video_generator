@@ -25,7 +25,7 @@ const STEPS = [
   { id: 1, title: '기획 & 원천 자료', desc: '도메인/포맷/스펙 설정', icon: FileText },
   { id: 2, title: '5단계 서사 대본', desc: 'AI 대본 or 직접/외부 입력', icon: AlignLeft },
   { id: 3, title: 'TTS & 씬 분할', desc: 'Gemini TTS or 오디오 업로드', icon: Volume2 },
-  { id: 4, title: 'Google Flow 프롬프트', desc: '3단계 프롬프트 & MD 추출', icon: Sparkles },
+  { id: 4, title: '영상 제작', desc: 'Google Flow · Gemini 모션그래픽', icon: Sparkles },
   { id: 5, title: '비디오 자동 정렬', desc: '01_, 02_ 넘버링 & 편집', icon: Scissors },
 ];
 

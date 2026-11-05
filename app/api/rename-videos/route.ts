@@ -14,6 +14,33 @@ interface RenameFileItem {
 
 const MEDIA_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.avi', '.png', '.jpg', '.jpeg']);
 
+function isMediaFileName(name: unknown): name is string {
+  return typeof name === 'string'
+    && !/[<>:"/\\|?*\x00-\x1f]/.test(name)
+    && !/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:[. ]|$)/i.test(name)
+    && MEDIA_EXTENSIONS.has(path.extname(name).toLowerCase());
+}
+
+function saveWithAvailableName(folderPath: string, name: string, save: (destination: string) => void): string {
+  const { name: stem, ext } = path.parse(name);
+  for (let suffix = 1; suffix <= 10000; suffix++) {
+    const candidate = suffix === 1 ? name : `${stem}_${suffix}${ext}`;
+    const destination = path.join(folderPath, candidate);
+    try {
+      save(destination);
+      return candidate;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') continue;
+      // Windows copyFile reports EPERM when the destination is an existing directory.
+      if ((code === 'EPERM' || code === 'EISDIR')
+        && fs.lstatSync(destination, { throwIfNoEntry: false })?.isDirectory()) continue;
+      throw error;
+    }
+  }
+  throw new Error('사용 가능한 파일 이름을 찾을 수 없습니다.');
+}
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) {
     return `${(bytes / 1024).toFixed(1)} KB`;
@@ -54,12 +81,11 @@ export async function POST(req: NextRequest) {
       for (let i = 0; i < sceneCount; i++) {
         const sc = scenes[i];
         const hash = Math.random().toString(36).substring(2, 8);
-        const fileName = `flow_clip_${hash}_sc${i + 1}.mp4`;
-        const filePath = path.join(targetDir, fileName);
-
         // 더미 mp4 데이터 작성 (약 150KB)
         const dummyBuffer = Buffer.alloc(150 * 1024, 0x20);
-        fs.writeFileSync(filePath, dummyBuffer);
+        const fileName = saveWithAvailableName(targetDir, `flow_clip_${hash}_sc${i + 1}.mp4`, (destination) => {
+          fs.writeFileSync(destination, dummyBuffer, { flag: 'wx' });
+        });
 
         const cleanLabel = (sc?.metricLabel || sc?.stage || 'clip').replace(/[^a-zA-Z0-9가-힣_]/g, '');
         const newName = `${String(i + 1).padStart(2, '0')}_Scene${String(i + 1).padStart(2, '0')}_${cleanLabel || 'video'}.mp4`;
@@ -178,65 +204,105 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      if (!Array.isArray(files) || files.some((item) =>
+        !isMediaFileName(item?.originalName) || !isMediaFileName(item?.newName)
+        || path.extname(item.originalName).toLowerCase() !== path.extname(item.newName).toLowerCase()
+      )) {
+        return NextResponse.json({ error: '클립 이름에는 폴더 경로 없이 지원하는 미디어 파일명만 입력해주세요.' }, { status: 400 });
+      }
+
       let renamedCount = 0;
-      const updatedFiles: RenameFileItem[] = [];
-
-      // 1) 비디오 파일 리네이밍
-      for (const item of files as RenameFileItem[]) {
-        const oldPath = path.join(folderPath, item.originalName);
-        const newPath = path.join(folderPath, item.newName);
-
-        if (fs.existsSync(oldPath)) {
-          if (oldPath !== newPath) {
-            fs.renameSync(oldPath, newPath);
-            renamedCount++;
+      let collisionCount = 0;
+      const warnings: string[] = [];
+      const sources = new Set<string>();
+      const updatedFiles = (files as RenameFileItem[]).map((item) => {
+        const source = path.join(folderPath, item.originalName);
+        const sourceKey = process.platform === 'win32' ? source.toLowerCase() : source;
+        try {
+          if (sources.has(sourceKey) || !fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) {
+            warnings.push(`클립이 없거나 중복되었습니다: ${item.originalName}`);
+            return item;
           }
-          updatedFiles.push({
-            ...item,
-            originalName: item.newName, // 변경 후 이름으로 동기화
+          sources.add(sourceKey);
+          if (item.originalName === item.newName) return item;
+
+          // 복사를 독점적으로 완료한 뒤에만 원본 이름을 제거한다.
+          const savedName = saveWithAvailableName(folderPath, item.newName, (destination) => {
+            fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
           });
-        } else if (fs.existsSync(newPath)) {
-          // 이미 리네이밍된 상태
-          updatedFiles.push(item);
+          const savedPath = path.join(folderPath, savedName);
+          sources.add(process.platform === 'win32' ? savedPath.toLowerCase() : savedPath);
+          try {
+            fs.unlinkSync(source);
+          } catch {
+            warnings.push(`원본을 제거하지 못해 두 파일을 보존했습니다: ${item.originalName}, ${savedName}`);
+            return item;
+          }
           renamedCount++;
-        } else {
-          updatedFiles.push(item);
+          if (savedName !== item.newName) collisionCount++;
+          return { ...item, originalName: savedName, newName: savedName };
+        } catch {
+          warnings.push(`클립 이름을 변경하지 못했습니다: ${item.originalName}`);
+          return item;
+        }
+      });
+
+      let narrationFileName: string | null = null;
+      const projectAudio = typeof audioUrl === 'string' && audioUrl
+        ? /^\/projects\/([a-zA-Z0-9_-]+)\/(narration\.(?:wav|mp3|m4a))(?=[?#]|$)/i.exec(audioUrl)
+        : null;
+      const sourceAudioName = !audioUrl ? 'narration.wav' : projectAudio && projectAudio[1] === projectId ? projectAudio[2] : null;
+      let audioCopyFailed = false;
+      if (sourceAudioName && typeof projectId === 'string' && /^[a-zA-Z0-9_-]+$/.test(projectId)) {
+        const projectDir = path.join(process.cwd(), 'public', 'projects', projectId);
+        const source = path.join(projectDir, sourceAudioName);
+        try {
+          if (fs.lstatSync(projectDir, { throwIfNoEntry: false })?.isDirectory()
+            && fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) {
+            const desiredName = `00_narration${path.extname(sourceAudioName)}`;
+            narrationFileName = saveWithAvailableName(folderPath, desiredName, (destination) => {
+              fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+            });
+            if (narrationFileName !== desiredName) collisionCount++;
+          }
+        } catch {
+          audioCopyFailed = true;
+          warnings.push('나레이션을 복사하지 못했습니다.');
         }
       }
-
-      // 2) 00_narration.wav 동기화 복사
-      let narrationCopied = false;
-      const sourceWavCandidates = [
-        path.join(process.cwd(), 'public', 'projects', projectId, 'narration.wav'),
-        audioUrl ? path.join(process.cwd(), 'public', audioUrl.replace(/^\//, '')) : '',
-      ];
-
-      for (const src of sourceWavCandidates) {
-        if (src && fs.existsSync(src)) {
-          const destWav = path.join(folderPath, '00_narration.wav');
-          fs.copyFileSync(src, destWav);
-          narrationCopied = true;
-          break;
-        }
+      if (audioUrl && !narrationFileName && !audioCopyFailed) {
+        warnings.push('현재 나레이션 파일을 찾을 수 없습니다. 3단계에서 오디오를 다시 불러와 주세요.');
       }
 
-      // 3) 마스터 마크다운 파일(생성할_Video.md) 동기화 저장
-      let mdSaved = false;
-      if (markdownContent) {
-        const cleanTitle = (projectTitle || 'Video_Project').replace(/[^a-zA-Z0-9가-힣_]/g, '_');
-        const destMd = path.join(folderPath, `${cleanTitle}_Video.md`);
-        fs.writeFileSync(destMd, markdownContent, 'utf-8');
-        mdSaved = true;
+      let markdownFileName: string | null = null;
+      if (typeof markdownContent === 'string' && markdownContent) {
+        const cleanTitle = (typeof projectTitle === 'string' && projectTitle || 'Video_Project').replace(/[^a-zA-Z0-9가-힣_]/g, '_');
+        const desiredName = `${cleanTitle}_Video.md`;
+        try {
+          markdownFileName = saveWithAvailableName(folderPath, desiredName, (destination) => {
+            fs.writeFileSync(destination, markdownContent, { encoding: 'utf-8', flag: 'wx' });
+          });
+          if (markdownFileName !== desiredName) collisionCount++;
+        } catch {
+          warnings.push('프로젝트 마크다운을 저장하지 못했습니다.');
+        }
       }
 
       return NextResponse.json({
         success: true,
         isReal: true,
         renamedCount,
-        narrationCopied,
-        mdSaved,
+        narrationCopied: !!narrationFileName,
+        mdSaved: !!markdownFileName,
+        narrationFileName,
+        markdownFileName,
+        warnings,
         files: updatedFiles,
-        message: `${renamedCount}개 비디오 파일이 '01_', '02_' 순서로 성공적으로 변경되었습니다. (00_narration.wav 및 마크다운 매뉴얼 파일 동기화 완료)`,
+        message: [
+          `${renamedCount}개 클립의 이름을 변경했습니다.`,
+          collisionCount > 0 ? `이름이 겹친 ${collisionCount}개 파일에 번호를 붙였습니다.` : '',
+          warnings.length > 0 ? `확인이 필요한 항목이 ${warnings.length}개 있습니다.` : '',
+        ].filter(Boolean).join(' '),
       });
     }
 

@@ -1,3 +1,5 @@
+import type { MotionBeat } from '@/lib/motion-plan';
+
 export type VideoCategory =
   | 'product'      // 제품 홍보
   | 'service'      // 서비스 소개
@@ -69,6 +71,10 @@ export interface VideoProject {
   globalVisualStyle: string;
   videoClipDuration: number; // 4, 8, 10초
   generatedMarkdown?: string;
+  motionStyleId?: string;
+  motionStyleNotes?: string;
+  motionAccent?: string;
+  motionGraphicPlan?: { signature: string; beats: MotionBeat[]; model: string };
 
   // 상태 관리
   currentStep: number; // 1 ~ 5

@@ -1,5 +1,14 @@
 # GEMINI.md - AI Video Pipeline Studio (Antigravity Master Instructions)
 
+## 0. [필수] 4단계 코드 구현 표준 워크플로
+모든 코드 작성 및 수정 시 **`search-first → 구현 → security-review → verification-loop`** 파이프라인을 준수합니다:
+1. **search-first**: 코드 작성 전 기존 Next.js 라우트, GenAI SDK 연동부, TTS 파이프라인 모듈, 환경 변수를 먼저 검색·조사합니다 (추측 코딩 금지).
+2. **구현 (Implementation)**: 최소 침습(Surgical) 수정, Gemini 3.8 SDK 정식 규격 준수, 로컬 파일 시스템 경로 안전 처리.
+3. **security-review**: `GEMINI_API_KEY` 등 비밀 정보 노출 차단, 파일 경로 순회(Path Traversal) 방지, 사용자 입력값 유효성 검증.
+4. **verification-loop**: TypeScript 타입 검사(`npx tsc --noEmit`) 및 빌드 테스트 실행, 결함 발견 시 수정-보안-재검증 루프 완료.
+
+---
+
 ## 1. Project Overview (프로젝트 개요)
 본 프로젝트는 제품, 서비스, IT/테크, 교육, 건축 등 다양한 주제의 원천 자료(텍스트, PDF, URL, 제품 스펙 등)를 입력받아 **1~5분 분량의 쇼츠(9:16) 및 롱폼(16:9) 영상 제작 프로젝트**를 자동화하는 웹 애플리케이션입니다.
 최종 결과물로 대본, 음성(TTS), 장면별 Google Flow 3단계 프롬프트가 모두 정리된 `[프로젝트명]_Video.md` 파일과 미디어 에셋을 생성하고 로컬 비디오 파일 자동 넘버링(`01_`, `02_`)을 수행합니다.

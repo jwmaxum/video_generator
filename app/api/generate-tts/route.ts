@@ -1,14 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
-import fs from 'fs';
-import path from 'path';
-import { parseWavHeader, createSyntheticWavBuffer } from '@/lib/audio-analyzer';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseWavHeader } from '@/lib/audio-analyzer';
 import { NarrativeStage, VideoScene } from '@/types/video-project';
 
+const TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+const GEMINI_ERRORS: Partial<Record<number, string>> = {
+  400: 'Gemini가 TTS 요청을 거절했습니다. API 키와 음성 설정을 확인해주세요.',
+  401: 'Gemini API 키를 확인해주세요.',
+  402: 'Gemini가 결제 필요(402)를 반환했습니다. API 키가 연결된 프로젝트의 결제 설정을 확인해주세요.',
+  403: 'Gemini API 키에 TTS 사용 권한이 있는지 확인해주세요.',
+  404: '현재 API 키로 Gemini TTS 모델을 사용할 수 없습니다.',
+  429: 'Gemini TTS 요청 한도를 초과했습니다. 사용량을 확인하고 잠시 후 다시 시도해주세요.',
+};
+
 export async function POST(req: NextRequest) {
-  let body: any = null;
   try {
-    body = await req.json();
     const {
       projectId = 'project-default',
       text = '',
@@ -17,141 +26,89 @@ export async function POST(req: NextRequest) {
       speechStyle = 'calm and authoritative',
       secondsPerScene = 3.5,
       apiKey: clientApiKey,
-    } = body || {};
+    } = await req.json() || {};
 
-    const apiKey = (clientApiKey || process.env.GEMINI_API_KEY || '').trim();
-
-    // 전체 나레이션 텍스트 조합 (대본 텍스트가 전달되지 않았을 경우 scenes 배열에서 추출)
-    let transcript = text;
-    if (!transcript && Array.isArray(scenes) && scenes.length > 0) {
-      transcript = scenes.map((s: VideoScene) => s.script).filter(Boolean).join(' ');
+    if (typeof projectId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(projectId)
+      || typeof text !== 'string' || !Array.isArray(scenes)
+      || !Number.isFinite(secondsPerScene) || secondsPerScene < 0.1
+      || typeof voice !== 'string' || typeof speechStyle !== 'string') {
+      return NextResponse.json({ error: 'TTS 요청의 프로젝트, 대본 또는 음성 설정을 확인해주세요.' }, { status: 400 });
     }
 
-    if (!transcript || transcript.trim().length === 0) {
-      return NextResponse.json(
-        { error: '나레이션 대본이 비어 있습니다. 대본을 먼저 작성해주세요.' },
-        { status: 400 }
-      );
+    const transcript = text.trim() || scenes.map((scene) => scene?.script).filter(Boolean).join(' ').trim();
+    if (!transcript) {
+      return NextResponse.json({ error: '나레이션 대본을 먼저 작성해주세요.' }, { status: 400 });
     }
 
-    // 프로젝트별 WAV 저장 폴더 준비 (/public/projects/[projectId]/)
-    const publicDir = path.join(process.cwd(), 'public', 'projects', projectId);
-    if (!fs.existsSync(publicDir)) {
-      fs.mkdirSync(publicDir, { recursive: true });
+    const apiKey = (typeof clientApiKey === 'string' ? clientApiKey.trim() : '') || process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return NextResponse.json({ error: '설정 또는 .env.local에 Gemini API 키를 등록해주세요.' }, { status: 400 });
     }
-    const wavFilePath = path.join(publicDir, 'narration.wav');
-    const relativeAudioUrl = `/projects/${projectId}/narration.wav?t=${Date.now()}`;
 
-    // 1. Gemini API 키가 제공되었을 때: Gemini 3.8 Flash TTS 호출 시도
-    if (apiKey && apiKey.length > 5) {
+    const ai = new GoogleGenAI({ apiKey });
+    let upstreamStatus = 0;
+    for (const model of TTS_MODELS) {
+      let audioBuffer: Buffer;
       try {
-        const ai = new GoogleGenAI({ apiKey });
-
-        // Gemini 3.8 Flash TTS 호출
-        const ttsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
-        let audioBase64: string | null = null;
-
-        for (const model of ttsModels) {
-          try {
-            const response = await ai.models.generateContent({
-              model,
-              config: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: {
-                      voiceName: voice,
-                    },
-                  },
-                },
-              },
-              contents: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: transcript,
-                    },
-                  ],
-                },
-              ],
-            });
-
-            // 오디오 데이터 파싱
-            if (response.candidates && response.candidates[0]?.content?.parts) {
-              for (const part of response.candidates[0].content.parts) {
-                if (part.inlineData && part.inlineData.mimeType?.includes('audio')) {
-                  audioBase64 = part.inlineData.data || null;
-                  break;
-                }
-              }
-            }
-
-            if (audioBase64) break;
-          } catch (modelErr: any) {
-            console.warn(`TTS Model ${model} failed, trying fallback:`, modelErr?.message || modelErr);
-          }
-        }
-
-        // 오디오 base64 수신 성공 시 저장 및 길이 측정
-        if (audioBase64) {
-          const audioBuffer = Buffer.from(audioBase64, 'base64');
-          fs.writeFileSync(wavFilePath, audioBuffer);
-
-          const wavMeta = parseWavHeader(audioBuffer);
-          const duration = wavMeta?.durationSeconds || Math.max(15, Math.ceil(transcript.length / 4));
-          const calculatedScenes = calculateScenesFromDuration(duration, secondsPerScene, scenes);
-
-          return NextResponse.json({
-            audioUrl: relativeAudioUrl,
-            audioFileName: 'narration.wav',
-            durationSeconds: duration,
-            totalScenes: calculatedScenes.length,
-            scenes: calculatedScenes,
-            isAiGenerated: true,
-          });
-        }
-      } catch (geminiErr: any) {
-        console.warn('Gemini TTS API error, falling back to local synthesizer:', geminiErr?.message || geminiErr);
+        const response = await ai.interactions.create({
+          model,
+          store: false,
+          input: [{
+            type: 'user_input',
+            content: [{
+              type: 'text',
+              text: transcript,
+              annotations: [{ type: 'speech_metadata', style: speechStyle }],
+            }],
+          }],
+          response_format: { type: 'audio', mime_type: 'audio/wav' },
+          generation_config: { speech_config: [{ voice }] },
+        });
+        audioBuffer = Buffer.from(response.output_audio?.data || '', 'base64');
+      } catch (error) {
+        const status = (error as { status?: unknown })?.status;
+        upstreamStatus = typeof status === 'number' ? status : 0;
+        console.warn('Gemini TTS request failed', { model, status: upstreamStatus });
+        if ([404, 429, 503].includes(upstreamStatus)) continue;
+        break;
       }
+
+      const wav = parseWavHeader(audioBuffer);
+      if (!wav) {
+        return NextResponse.json({ error: 'Gemini가 재생 가능한 WAV 음성을 반환하지 않았습니다.' }, { status: 502 });
+      }
+      const calculatedScenes = calculateScenesFromDuration(wav.durationSeconds, secondsPerScene, scenes);
+      const publicDir = path.join(process.cwd(), 'public', 'projects', projectId);
+      await fs.mkdir(publicDir, { recursive: true });
+      if (!(await fs.lstat(publicDir)).isDirectory()) {
+        return NextResponse.json({ error: '프로젝트 음성 저장 폴더를 확인해주세요.' }, { status: 500 });
+      }
+      const temporaryFile = path.join(publicDir, `.narration-${randomUUID()}.tmp`);
+      const fileName = 'narration.wav';
+      try {
+        await fs.writeFile(temporaryFile, audioBuffer, { flag: 'wx' });
+        await fs.rename(temporaryFile, path.join(publicDir, fileName));
+      } finally {
+        await fs.rm(temporaryFile, { force: true });
+      }
+
+      return NextResponse.json({
+        audioUrl: `/projects/${projectId}/${fileName}?t=${Date.now()}`,
+        audioFileName: fileName,
+        durationSeconds: wav.durationSeconds,
+        totalScenes: calculatedScenes.length,
+        scenes: calculatedScenes,
+        isAiGenerated: true,
+        model,
+      });
     }
 
-    // 2. 폴백 / 수동 모드: 한국어 발화 기준(초당 약 3.8~4.2글자)으로 실측 예상 시간 산출 및 표준 WAV 합성
-    const cleanChars = transcript.replace(/<[^>]*>/g, '').replace(/\s+/g, '').length;
-    // 호흡 태그당 0.5초 가산
-    const pauseCount = (transcript.match(/<short pause>/g) || []).length;
-    const breathCount = (transcript.match(/<breath>/g) || []).length;
-    const pauseSeconds = (pauseCount + breathCount) * 0.5;
-
-    // 실측 발화 시간 계산
-    const calculatedDuration = Number(
-      Math.max(10, (cleanChars / 4.0) + pauseSeconds).toFixed(1)
-    );
-
-    // 유효한 표준 PCM WAV 오디오 버퍼 생성 및 저장
-    const synthWavBuffer = createSyntheticWavBuffer(calculatedDuration);
-    fs.writeFileSync(wavFilePath, synthWavBuffer);
-
-    // 장면 재분할 계산
-    const calculatedScenes = calculateScenesFromDuration(calculatedDuration, secondsPerScene, scenes);
-
-    return NextResponse.json({
-      audioUrl: relativeAudioUrl,
-      audioFileName: 'narration.wav',
-      durationSeconds: calculatedDuration,
-      totalScenes: calculatedScenes.length,
-      scenes: calculatedScenes,
-      isAiGenerated: false,
-      warning: apiKey
-        ? 'Gemini TTS API 연결 제한으로 인해 대본 발화 속도에 맞춘 표준 WAV 오디오 및 장면 계산표가 생성되었습니다.'
-        : 'Gemini API 키가 없어 한국어 발화 기준 정밀 계산표 및 표준 테스트 오디오가 생성되었습니다. (무료 외부 TTS 파일 업로드도 지원됩니다)',
-    });
-  } catch (error: any) {
-    console.error('API /api/generate-tts error:', error);
     return NextResponse.json(
-      { error: error?.message || 'TTS 음성 생성 중 오류가 발생했습니다.' },
-      { status: 500 }
+      { error: GEMINI_ERRORS[upstreamStatus] || 'Gemini TTS에 연결하지 못했습니다. 잠시 후 다시 시도해주세요.' },
+      { status: upstreamStatus === 402 || upstreamStatus === 429 ? upstreamStatus : 502 }
     );
+  } catch {
+    return NextResponse.json({ error: 'TTS 음성 생성 또는 저장 중 오류가 발생했습니다.' }, { status: 500 });
   }
 }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { VideoProject, VideoScene } from '@/types/video-project';
 import { generateProjectMarkdown } from '@/lib/markdown-generator';
 import {
@@ -29,6 +30,10 @@ interface Step4PromptsProps {
   onNextStep: () => void;
 }
 
+const MotionStudio = dynamic(() => import('./MotionStudio').then((module) => module.MotionStudio), {
+  loading: () => <p role="status" className="text-sm text-slate-600">모션그래픽 편집기를 불러오는 중입니다.</p>,
+});
+
 const VISUAL_STYLES = [
   {
     id: '3d-cinematic',
@@ -53,6 +58,7 @@ const VISUAL_STYLES = [
 ];
 
 export function Step4Prompts({ project, onUpdateProject, onNextStep }: Step4PromptsProps) {
+  const [workspace, setWorkspace] = useState<'flow' | 'motion'>('flow');
   const [copiedType, setCopiedType] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'test3' | 'step1' | 'step2' | 'step3'>('test3');
   const [viewMode, setViewMode] = useState<'bulk' | 'scenes'>('bulk');
@@ -173,6 +179,20 @@ export function Step4Prompts({ project, onUpdateProject, onNextStep }: Step4Prom
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-12 animate-fadeIn">
+      <div role="group" aria-label="영상 제작 방식" className="flex flex-wrap gap-2">
+        <button type="button" aria-pressed={workspace === 'flow'} onClick={() => setWorkspace('flow')}
+          className={`${workspace === 'flow' ? 'btn-primary text-white' : 'btn-secondary text-slate-700'} rounded-lg px-4 py-2 text-xs font-semibold`}>
+          Google Flow 프롬프트
+        </button>
+        <button type="button" aria-pressed={workspace === 'motion'} onClick={() => setWorkspace('motion')}
+          className={`${workspace === 'motion' ? 'btn-primary text-white' : 'btn-secondary text-slate-700'} rounded-lg px-4 py-2 text-xs font-semibold`}>
+          Gemini 모션그래픽
+        </button>
+      </div>
+      {workspace === 'motion' ? (
+        <MotionStudio key={project.id} project={project} onUpdateProject={onUpdateProject} />
+      ) : (
+      <>
       {/* Banner */}
       <div className="p-6 rounded-2xl glass-panel relative overflow-hidden bg-white border border-slate-200 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -581,6 +601,8 @@ export function Step4Prompts({ project, onUpdateProject, onNextStep }: Step4Prom
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );
