@@ -97,6 +97,12 @@ npm run build
 npm start
 ```
 
+#### ⑦ Windows 더블클릭 실행 & 바탕화면 바로가기 설치 (권장)
+PowerShell 명령을 직접 입력하지 않고 프로젝트 폴더의 `.bat` 파일을 더블클릭해 바로 사용할 수 있습니다:
+- **`Install-Desktop-Shortcuts.bat`**: 의존성 자동 설치 후 바탕화면에 `AI Video Studio`(실행) 및 `AI Video Studio - Stop`(종료) 바로가기 생성
+- **`Start-AI-Video-Studio.bat`**: 프로젝트 폴더에서 로컬 서버를 바로 실행하고 브라우저 열기
+- **`Stop-AI-Video-Studio.bat`**: 실행 중인 로컬 서버 종료
+
 ---
 
 ## 🚀 현재까지 개발 완료된 핵심 기능 (Phase 1 ~ Phase 5)
