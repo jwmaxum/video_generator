@@ -1,4 +1,14 @@
 import type { MotionBeat } from '@/lib/motion-plan';
+import type { DetailPagePlan } from '@/lib/detail-page';
+
+export type {
+  DetailPagePlan,
+  DetailPageSection,
+  DetailPageSectionType,
+  DetailPageThemeId,
+  DetailPageTone,
+  DetailPageVisualLayout,
+} from '@/lib/detail-page';
 
 export type VideoCategory =
   | 'product'      // 제품 홍보
@@ -76,8 +86,11 @@ export interface VideoProject {
   motionAccent?: string;
   motionGraphicPlan?: { signature: string; beats: MotionBeat[]; model: string };
 
+  // Tab 6: 세로형 쇼핑몰 상세페이지 자동화 모듈
+  detailPage?: DetailPagePlan;
+
   // 상태 관리
-  currentStep: number; // 1 ~ 5
+  currentStep: number; // 1 ~ 6
   updatedAt: string;
   createdAt: string;
 }
