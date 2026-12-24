@@ -17,6 +17,7 @@ import { Step2Script } from '@/components/steps/Step2Script';
 import { Step3TTS } from '@/components/steps/Step3TTS';
 import { Step4Prompts } from '@/components/steps/Step4Prompts';
 import { Step5Renamer } from '@/components/steps/Step5Renamer';
+import { Step6DetailPage } from '@/components/steps/Step6DetailPage';
 
 export default function StudioPage() {
   const [projects, setProjects] = useState<VideoProject[]>([SAMPLE_PROJECT]);
@@ -153,6 +154,7 @@ export default function StudioPage() {
               project={activeProject}
               onUpdateProject={updateActiveProject}
               onNextStep={() => updateActiveProject({ currentStep: 2 })}
+              onOpenDetailPage={() => updateActiveProject({ currentStep: 6 })}
             />
           )}
 
@@ -183,6 +185,14 @@ export default function StudioPage() {
 
           {activeProject.currentStep === 5 && (
             <Step5Renamer project={activeProject} />
+          )}
+
+          {activeProject.currentStep === 6 && (
+            <Step6DetailPage
+              project={activeProject}
+              onUpdateProject={updateActiveProject}
+              onGoToStep1={() => updateActiveProject({ currentStep: 1 })}
+            />
           )}
         </div>
       </main>

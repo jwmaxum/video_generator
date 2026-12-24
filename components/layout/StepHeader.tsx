@@ -7,6 +7,7 @@ import {
   Volume2,
   Sparkles,
   Scissors,
+  LayoutTemplate,
   CheckCircle,
   ChevronRight,
   ChevronLeft,
@@ -27,6 +28,7 @@ const STEPS = [
   { id: 3, title: 'TTS & 씬 분할', desc: 'Gemini TTS or 오디오 업로드', icon: Volume2 },
   { id: 4, title: '영상 제작', desc: 'Google Flow · Gemini 모션그래픽', icon: Sparkles },
   { id: 5, title: '비디오 자동 정렬', desc: '01_, 02_ 넘버링 & 편집', icon: Scissors },
+  { id: 6, title: '상세페이지 제작', desc: '세로형 기획 · HTML/PNG', icon: LayoutTemplate },
 ];
 
 export function StepHeader({
@@ -86,7 +88,7 @@ export function StepHeader({
       </div>
 
       {/* Step Wizard Nav Tabs */}
-      <nav className="grid grid-cols-5 gap-2">
+      <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         {STEPS.map((step) => {
           const isActive = step.id === currentStep;
           const isCompleted = step.id < currentStep;

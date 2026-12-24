@@ -21,12 +21,14 @@ import {
   Home,
   Sliders,
   Check,
+  LayoutTemplate,
 } from 'lucide-react';
 
 interface Step1PlanningProps {
   project: VideoProject;
   onUpdateProject: (updates: Partial<VideoProject>) => void;
   onNextStep: () => void;
+  onOpenDetailPage?: () => void;
 }
 
 const CATEGORIES: { id: VideoCategory; label: string; desc: string; icon: any }[] = [
@@ -38,7 +40,12 @@ const CATEGORIES: { id: VideoCategory; label: string; desc: string; icon: any }[
   { id: 'general', label: '기타 범용', desc: '자유로운 5단계 서사 구조 콘텐츠', icon: Sliders },
 ];
 
-export function Step1Planning({ project, onUpdateProject, onNextStep }: Step1PlanningProps) {
+export function Step1Planning({
+  project,
+  onUpdateProject,
+  onNextStep,
+  onOpenDetailPage,
+}: Step1PlanningProps) {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -251,8 +258,19 @@ export function Step1Planning({ project, onUpdateProject, onNextStep }: Step1Pla
       </div>
 
       {/* Bottom Action Button */}
-      <div className="flex justify-end pt-2">
+      <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+        {onOpenDetailPage && (
+          <button
+            type="button"
+            onClick={onOpenDetailPage}
+            className="btn-secondary flex items-center gap-2 px-5 py-3 rounded-xl font-semibold text-xs tracking-wide"
+          >
+            <LayoutTemplate className="w-4 h-4 text-indigo-600" />
+            <span>세로형 상세페이지 바로 제작 (Step 6)</span>
+          </button>
+        )}
         <button
+          type="button"
           onClick={onNextStep}
           className="btn-primary flex items-center gap-2 px-6 py-3 rounded-xl font-semibold text-xs tracking-wide shadow-md active:scale-[0.98]"
         >
